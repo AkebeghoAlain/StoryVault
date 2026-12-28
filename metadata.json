@@ -1,0 +1,6 @@
+{
+  "name": "StoryVault",
+  "description": "Scan Telegram profiles for available active and pinned stories, preview media, and download single files or batched ZIP archives with live progress tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

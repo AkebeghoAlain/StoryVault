@@ -272,7 +272,7 @@ app.get('/api/scan/stream', async (req, res) => {
         code: 'MTPROTO_NOT_CONFIGURED',
         title: 'Story archive scanning requires Telegram MTProto session credentials',
         detail:
-          'Telegram does not expose profile story streams on public web pages. Add TELEGRAM_API_ID, TELEGRAM_API_HASH, and TELEGRAM_SESSION to your server environment variables (see Setup Guide below) to scan active and pinned stories and download media.',
+          'Telegram does not expose profile story streams on public web pages. Add TELEGRAM_API_ID, TELEGRAM_API_HASH, and TELEGRAM_SESSION to your server environment variables to scan active and pinned stories and download media.',
       },
     });
     res.end();

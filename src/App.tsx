@@ -14,7 +14,6 @@ import {
 } from 'react';
 import { ProfileSummary } from './components/ProfileSummary.tsx';
 import { ProgressPanel } from './components/ProgressPanel.tsx';
-import { SetupGuide } from './components/SetupGuide.tsx';
 import { StoryCard } from './components/StoryCard.tsx';
 import { StoryLightbox } from './components/StoryLightbox.tsx';
 import { StoryTable } from './components/StoryTable.tsx';
@@ -27,7 +26,6 @@ import {
   triggerBrowserDownload,
 } from './lib/format.ts';
 import type {
-  CapabilitiesResponse,
   RecentScanEntry,
   ScanProgressEvent,
   StoryItem,
@@ -66,7 +64,6 @@ export default function App() {
   const downloadAbortRef = useRef<AbortController | null>(null);
 
   const [query, setQuery] = useState('');
-  const [mtprotoConfigured, setMtprotoConfigured] = useState<boolean | null>(null);
   const [recentScans, setRecentScans] = useState<RecentScanEntry[]>([]);
 
   const [scanBar, setScanBar] = useState<ScanBarState | null>(null);
@@ -87,19 +84,9 @@ export default function App() {
   const [singleDownloadPercent, setSingleDownloadPercent] = useState<number | null>(null);
   const [zipBusy, setZipBusy] = useState(false);
 
-  // Load capabilities and recent scans on mount
+  // Load recent scans on mount
   useEffect(() => {
     setRecentScans(loadRecentScans());
-    fetch('/api/capabilities')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: CapabilitiesResponse | null) => {
-        if (data && typeof data.mtprotoConfigured === 'boolean') {
-          setMtprotoConfigured(data.mtprotoConfigured);
-        }
-      })
-      .catch(() => {
-        // Keep null if unavailable
-      });
 
     return () => {
       scanSourceRef.current?.close();
@@ -162,10 +149,6 @@ export default function App() {
           payload = JSON.parse(event.data);
         } catch {
           return;
-        }
-
-        if (typeof payload.mtprotoConfigured === 'boolean') {
-          setMtprotoConfigured(payload.mtprotoConfigured);
         }
 
         if (payload.profile) {
@@ -798,16 +781,6 @@ export default function App() {
             <p className="text-sm text-[#475569] mt-1.5 max-w-[70ch] leading-relaxed">
               {notice.detail}
             </p>
-            {notice.code === 'MTPROTO_NOT_CONFIGURED' || notice.code === 'MTPROTO_AUTH_ERROR' ? (
-              <div className="mt-4">
-                <a
-                  href="#setup-guide"
-                  className="inline-flex items-center px-4 py-2 text-xs font-medium text-[#0077B6] bg-[#E0F2FE]/60 hover:bg-[#E0F2FE] rounded-lg transition-colors whitespace-nowrap"
-                >
-                  View Setup Guide
-                </a>
-              </div>
-            ) : null}
           </section>
         ) : null}
 
@@ -1072,9 +1045,6 @@ export default function App() {
             </div>
           </div>
         </section>
-
-        {/* Server Setup Guide */}
-        <SetupGuide mtprotoConfigured={mtprotoConfigured} />
       </main>
 
       <footer className="border-t border-[#E4E7EC] bg-[#FFFFFF]">

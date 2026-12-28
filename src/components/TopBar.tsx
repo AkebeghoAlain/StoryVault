@@ -26,12 +26,6 @@ export function TopBar({ onNewScan }: TopBarProps) {
           >
             How It Works
           </a>
-          <a
-            href="#setup-guide"
-            className="hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0"
-          >
-            Setup Guide
-          </a>
         </nav>
 
         <button

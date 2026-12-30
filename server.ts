@@ -220,10 +220,10 @@ app.get('/api/scan/stream', async (req, res) => {
       stage: 'error',
       percent: 0,
       message: parsed?.inviteHash
-        ? 'Invite links are supported in the Channel Videos tab.'
+        ? 'Invite links are supported in the Channel Media tab.'
         : 'Invalid Telegram username or link.',
       error: parsed?.inviteHash
-        ? 'Switch to the Channel Videos tab to scan private invite links like https://t.me/+... For Story Saver, enter a public @username or profile link.'
+        ? 'Switch to the Channel Media tab to scan private invite links like https://t.me/+... For Story Saver, enter a public @username or profile link.'
         : 'Enter a valid Telegram username (for example @durov) or a https://t.me/username link.',
     });
     res.end();
@@ -579,9 +579,9 @@ app.get('/api/channel/scan/stream', async (req, res) => {
           mtprotoConfigured: false,
           notice: {
             code: 'MTPROTO_NOT_CONFIGURED',
-            title: 'Channel video scanning requires Telegram MTProto session credentials',
+            title: 'Channel media scanning requires Telegram MTProto session credentials',
             detail:
-              'Add TELEGRAM_API_ID, TELEGRAM_API_HASH, and TELEGRAM_SESSION to your server environment variables to scan and download videos from Telegram channels.',
+              'Add TELEGRAM_API_ID, TELEGRAM_API_HASH, and TELEGRAM_SESSION to your server environment variables to scan and download photos and videos from Telegram channels.',
           },
         });
       }
@@ -621,8 +621,8 @@ app.get('/api/channel/scan/stream', async (req, res) => {
       stage: 'profile',
       percent: 14,
       message: inviteHash
-        ? 'Resolving Telegram invite link and scanning videos…'
-        : `Resolving @${username} and scanning channel videos…`,
+        ? 'Resolving Telegram invite link and scanning photos & videos…'
+        : `Resolving @${username} and scanning channel photos & videos…`,
       mtprotoConfigured: true,
     });
 
@@ -662,8 +662,8 @@ app.get('/api/channel/scan/stream', async (req, res) => {
       percent: 100,
       message:
         count === 0
-          ? `Scan complete — no videos found in ${summaryLabel}.`
-          : `Found ${count} ${count === 1 ? 'video' : 'videos'} in ${summaryLabel}.`,
+          ? `Scan complete — no photos or videos found in ${summaryLabel}.`
+          : `Found ${count} ${count === 1 ? 'post' : 'posts'} in ${summaryLabel}.`,
       profile: mergedProfile,
       stories: mtprotoResult.stories,
       processedCount: count,
@@ -673,9 +673,9 @@ app.get('/api/channel/scan/stream', async (req, res) => {
         count === 0
           ? {
               code: 'NO_STORIES',
-              title: 'No videos currently available in this channel',
+              title: 'No photos or videos currently available in this channel',
               detail:
-                'This channel has no video posts visible to your Telegram session.',
+                'This channel has no photo or video posts visible to your Telegram session.',
             }
           : undefined,
     });
@@ -894,7 +894,10 @@ app.post('/api/zip/create', (req, res) => {
   const rawTokens: unknown[] = Array.isArray(body.tokens) ? body.tokens : [];
   const rawLabel = typeof body.label === 'string' ? body.label.trim().toLowerCase() : 'stories';
   const archiveLabel =
-    rawLabel === 'videos' || rawLabel === 'photos' || rawLabel === 'channel_videos'
+    rawLabel === 'videos' ||
+    rawLabel === 'photos' ||
+    rawLabel === 'channel_videos' ||
+    rawLabel === 'channel_media'
       ? rawLabel
       : 'stories';
 

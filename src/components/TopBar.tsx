@@ -43,7 +43,7 @@ export function TopBar({ activeTab, onSelectTab, onNewScan }: TopBarProps) {
             onClick={() => onSelectTab('channel_videos')}
             className={tabClass('channel_videos')}
           >
-            Channel Videos
+            Channel Media
           </button>
           <a
             href="#how-it-works"

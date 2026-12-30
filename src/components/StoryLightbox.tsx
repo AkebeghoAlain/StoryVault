@@ -136,7 +136,7 @@ export function StoryLightbox({
               <div>
                 <dt className="text-[#64748B]">Category</dt>
                 <dd className="text-[#0F172A] font-medium mt-0.5">
-                  {itemLabel === 'Video'
+                  {itemLabel !== 'Story'
                     ? story.isActive && story.isPinned
                       ? 'Today & Pinned'
                       : story.isActive

@@ -670,36 +670,74 @@ function registerChannelVideoMessage(
   if (msgId === null) return null;
 
   const media = msg.media;
-  if (!media || media.className !== 'MessageMediaDocument' || !media.document) {
-    return null;
-  }
+  if (!media) return null;
 
-  const doc = media.document;
-  const docMime = typeof doc.mimeType === 'string' ? doc.mimeType : '';
-  if (docMime && !docMime.startsWith('video/')) {
-    return null;
-  }
-
-  const mimeType = docMime || 'video/mp4';
-  const ext = docMime === 'video/webm' ? 'webm' : 'mp4';
-  const sizeBytes = toNumber(doc.size);
-  const hasThumb = Array.isArray(doc.thumbs) && doc.thumbs.length > 0;
-
+  let type: StoryMediaType = 'photo';
+  let mimeType = 'image/jpeg';
+  let ext = 'jpg';
+  let sizeBytes: number | null = null;
+  let hasThumb = false;
   let durationSec: number | null = null;
   let width: number | null = null;
   let height: number | null = null;
 
-  if (Array.isArray(doc.attributes)) {
-    for (const attr of doc.attributes) {
-      if (attr.className === 'DocumentAttributeVideo') {
-        durationSec = toNumber(attr.duration);
-        width = toNumber(attr.w);
-        height = toNumber(attr.h);
-      } else if (attr.className === 'DocumentAttributeImageSize') {
-        width = width ?? toNumber(attr.w);
-        height = height ?? toNumber(attr.h);
+  if (media.className === 'MessageMediaDocument' && media.document) {
+    const doc = media.document;
+    const docMime = typeof doc.mimeType === 'string' ? doc.mimeType : '';
+    const hasVideoAttr =
+      Array.isArray(doc.attributes) &&
+      doc.attributes.some((attr: any) => attr.className === 'DocumentAttributeVideo');
+
+    if (docMime.startsWith('video/') || (!docMime && hasVideoAttr)) {
+      type = 'video';
+      mimeType = docMime || 'video/mp4';
+      ext = docMime === 'video/webm' ? 'webm' : 'mp4';
+    } else if (docMime.startsWith('image/')) {
+      type = 'photo';
+      mimeType = docMime;
+      ext = docMime.includes('png') ? 'png' : docMime.includes('webp') ? 'webp' : 'jpg';
+    } else {
+      return null;
+    }
+
+    sizeBytes = toNumber(doc.size);
+    hasThumb = Array.isArray(doc.thumbs) && doc.thumbs.length > 0;
+
+    if (Array.isArray(doc.attributes)) {
+      for (const attr of doc.attributes) {
+        if (attr.className === 'DocumentAttributeVideo') {
+          durationSec = toNumber(attr.duration);
+          width = toNumber(attr.w);
+          height = toNumber(attr.h);
+        } else if (attr.className === 'DocumentAttributeImageSize') {
+          width = width ?? toNumber(attr.w);
+          height = height ?? toNumber(attr.h);
+        }
       }
     }
+  } else if (media.className === 'MessageMediaPhoto' && media.photo) {
+    type = 'photo';
+    mimeType = 'image/jpeg';
+    ext = 'jpg';
+    const sizes: any[] = Array.isArray(media.photo.sizes) ? media.photo.sizes : [];
+    hasThumb = sizes.length > 0;
+
+    let bestSize = 0;
+    for (const s of sizes) {
+      const candidateBytes =
+        toNumber(s.size) ??
+        (Array.isArray(s.sizes)
+          ? Math.max(...s.sizes.map((x: any) => toNumber(x) ?? 0), 0)
+          : 0);
+      if (candidateBytes > bestSize) {
+        bestSize = candidateBytes;
+        width = toNumber(s.w) ?? width;
+        height = toNumber(s.h) ?? height;
+      }
+    }
+    if (bestSize > 0) sizeBytes = bestSize;
+  } else {
+    return null;
   }
 
   const postedUnix = toNumber(msg.date);
@@ -711,9 +749,10 @@ function registerChannelVideoMessage(
   const caption = typeof msg.message === 'string' ? msg.message : '';
 
   const datePrefix = postedAt.slice(0, 10);
+  const mediaLabel = type === 'video' ? 'video' : 'photo';
   const filename = sanitizeFilename(
-    `${handleSlug}_video_${msgId}_${datePrefix}.${ext}`,
-    `video_${msgId}.${ext}`
+    `${handleSlug}_${mediaLabel}_${msgId}_${datePrefix}.${ext}`,
+    `${mediaLabel}_${msgId}.${ext}`
   );
   const token = crypto.randomBytes(16).toString('hex');
 
@@ -724,7 +763,7 @@ function registerChannelVideoMessage(
     filename,
     mimeType,
     sizeBytes,
-    type: 'video',
+    type,
     media,
     createdAt: Date.now(),
     hasThumb,
@@ -734,7 +773,7 @@ function registerChannelVideoMessage(
     id: msgId,
     token,
     username: handleSlug,
-    type: 'video',
+    type,
     postedAt,
     expiresAt: null,
     caption,
@@ -790,7 +829,7 @@ async function resolveChannelEntityByInvite(
     onProgress({
       stage: 'active',
       percent: 20,
-      message: `Joining "${inviteInfo.title || 'channel'}" to read videos…`,
+      message: `Joining "${inviteInfo.title || 'channel'}" to read photos & videos…`,
     });
     try {
       const joined = await client.invoke(
@@ -952,20 +991,20 @@ export async function scanChannelVideosViaMtproto(
   onProgress({
     stage: 'active',
     percent: 24,
-    message: `Scanning videos in ${displayLabel}…`,
+    message: `Scanning photos and videos in ${displayLabel}…`,
   });
 
-  const maxVideoPages = 100; // Safety guard: up to 10,000 videos per channel
+  const maxMediaPages = 100; // Safety guard: up to 10,000 media posts per channel
   let offsetId = 0;
   let totalCount = 0;
   let fetchedRaw = 0;
 
-  for (let page = 0; page < maxVideoPages; page += 1) {
+  for (let page = 0; page < maxMediaPages; page += 1) {
     const res = await client.invoke(
       new Api.messages.Search({
         peer,
         q: '',
-        filter: new Api.InputMessagesFilterVideo(),
+        filter: new Api.InputMessagesFilterPhotoVideo(),
         minDate: 0,
         maxDate: 0,
         offsetId,
@@ -1002,8 +1041,8 @@ export async function scanChannelVideosViaMtproto(
       percent: pct,
       message:
         totalCount > 0
-          ? `Scanning channel videos (${Math.min(fetchedRaw, totalCount)} of ${totalCount})…`
-          : `Scanning channel videos (${seenById.size} found)…`,
+          ? `Scanning photos & videos (${Math.min(fetchedRaw, totalCount)} of ${totalCount})…`
+          : `Scanning photos & videos (${seenById.size} found)…`,
       processedCount: seenById.size,
       totalEstimate: totalCount > 0 ? Math.max(totalCount, seenById.size) : undefined,
     });
@@ -1026,7 +1065,7 @@ export async function scanChannelVideosViaMtproto(
   onProgress({
     stage: 'thumbnails',
     percent: 96,
-    message: `Preparing ${stories.length} ${stories.length === 1 ? 'video' : 'videos'}…`,
+    message: `Preparing ${stories.length} ${stories.length === 1 ? 'post' : 'posts'}…`,
     processedCount: stories.length,
     totalEstimate: stories.length,
   });

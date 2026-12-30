@@ -43,7 +43,7 @@ export default function App() {
                 : 'text-[#475569] hover:text-[#0F172A]'
             }`}
           >
-            Channel Videos
+            Channel Media
           </button>
         </div>
       </div>
@@ -69,11 +69,11 @@ export default function App() {
             <div>
               <p className="font-mono text-xs text-[#64748B] tabular-nums">01.</p>
               <h3 className="text-base font-semibold text-[#0F172A] mt-2">
-                Choose Story Saver or Channel Videos
+                Choose Story Saver or Channel Media
               </h3>
               <p className="text-sm text-[#475569] mt-1.5 leading-relaxed">
-                Switch between the two tabs to archive profile stories or scan video posts from any
-                public Telegram channel using a handle or <span className="font-mono text-[13px]">t.me</span> link.
+                Switch between the two tabs to archive profile stories or scan photos and videos from
+                any Telegram channel using an invite link, handle, or <span className="font-mono text-[13px]">t.me</span> link.
               </p>
             </div>
             <div>
@@ -102,8 +102,8 @@ export default function App() {
 
       <footer className="border-t border-[#E4E7EC] bg-[#FFFFFF]">
         <div className="max-w-[1160px] mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-[#64748B]">
-          <span>StoryVault · Telegram Story Saver &amp; Channel Video Archiver</span>
-          <span>Only accesses stories and videos currently available on Telegram</span>
+          <span>StoryVault · Telegram Story Saver &amp; Channel Media Archiver</span>
+          <span>Only accesses stories, photos, and videos currently available on Telegram</span>
         </div>
       </footer>
     </div>

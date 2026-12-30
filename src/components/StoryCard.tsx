@@ -31,7 +31,7 @@ export function StoryCard({
       !story.isActive && !story.isPinned && story.isArchived ? 'Archived' : '',
     ]
       .filter(Boolean)
-      .join(' · ') || (itemNoun === 'video' ? 'Channel post' : 'Available');
+      .join(' · ') || (itemNoun !== 'story' ? 'Channel post' : 'Available');
 
   return (
     <article

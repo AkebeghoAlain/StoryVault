@@ -68,7 +68,7 @@ export function StoryTable({
                   !story.isActive && !story.isPinned && story.isArchived ? 'Archived' : '',
                 ]
                   .filter(Boolean)
-                  .join(' / ') || (itemNoun === 'video' ? 'Earlier post' : 'Available');
+                  .join(' / ') || (itemNoun !== 'story' ? 'Earlier post' : 'Available');
 
               return (
                 <tr

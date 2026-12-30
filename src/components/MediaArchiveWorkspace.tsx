@@ -66,8 +66,8 @@ export function MediaArchiveWorkspace({
     ? ['telegram', 'durov']
     : ['durov', 'telegram', 'fragment'];
 
-  const noun = isChannel ? 'video' : 'story';
-  const nounPlural = isChannel ? 'videos' : 'stories';
+  const noun = isChannel ? 'post' : 'story';
+  const nounPlural = isChannel ? 'posts' : 'stories';
   const inputId = isChannel ? 'tg-channel' : 'tg-username';
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -347,8 +347,8 @@ export function MediaArchiveWorkspace({
       if (earlierItems.length > 0) {
         sections.push({
           id: 'earlier',
-          title: 'Earlier videos',
-          subtitle: 'Saved from channel video history',
+          title: 'Earlier posts',
+          subtitle: 'Saved from channel media history',
           items: earlierItems,
         });
       }
@@ -416,13 +416,14 @@ export function MediaArchiveWorkspace({
         else photos += 1;
       }
     }
-    const kind: 'videos' | 'photos' | 'stories' | 'channel_videos' = isChannel
-      ? 'channel_videos'
-      : videos > 0 && photos === 0
+    const kind: 'videos' | 'photos' | 'stories' | 'channel_media' =
+      videos > 0 && photos === 0
         ? 'videos'
         : photos > 0 && videos === 0
           ? 'photos'
-          : 'stories';
+          : isChannel
+            ? 'channel_media'
+            : 'stories';
     return { bytes, videos, photos, kind };
   }, [isChannel, items, selectedTokens]);
 
@@ -482,7 +483,7 @@ export function MediaArchiveWorkspace({
       setDownloadBar({
         active: true,
         tone: 'active',
-        title: isChannel ? 'Downloading channel video' : 'Downloading story file',
+        title: isChannel ? 'Downloading channel media' : 'Downloading story file',
         message: item.filename,
         percent: 0,
         metaText: item.sizeBytes ? formatBytes(item.sizeBytes) : undefined,
@@ -496,7 +497,7 @@ export function MediaArchiveWorkspace({
         if (!response.ok) {
           throw new Error(
             isChannel
-              ? 'Could not download this video from the server.'
+              ? 'Could not download this file from the server.'
               : 'Could not download this story from the server.'
           );
         }
@@ -529,7 +530,7 @@ export function MediaArchiveWorkspace({
                 setDownloadBar({
                   active: true,
                   tone: 'active',
-                  title: isChannel ? 'Downloading channel video' : 'Downloading story file',
+                  title: isChannel ? 'Downloading channel media' : 'Downloading story file',
                   message: item.filename,
                   percent: pct,
                   metaText:
@@ -581,7 +582,7 @@ export function MediaArchiveWorkspace({
   );
 
   const runZipArchiveDownload = useCallback(
-    async (tokens: string[], label: 'videos' | 'photos' | 'stories' | 'channel_videos') => {
+    async (tokens: string[], label: 'videos' | 'photos' | 'stories' | 'channel_media') => {
       if (zipBusy || tokens.length === 0 || !profile) return;
 
       downloadAbortRef.current?.abort();
@@ -589,23 +590,25 @@ export function MediaArchiveWorkspace({
       downloadAbortRef.current = controller;
 
       const labelNoun =
-        label === 'videos' || label === 'channel_videos'
+        label === 'videos'
           ? 'video'
           : label === 'photos'
             ? 'photo'
-            : 'story';
+            : label === 'channel_media'
+              ? 'post'
+              : 'story';
       const labelPlural =
-        label === 'videos' || label === 'channel_videos'
+        label === 'videos'
           ? 'videos'
           : label === 'photos'
             ? 'photos'
-            : 'stories';
+            : label === 'channel_media'
+              ? 'posts'
+              : 'stories';
       const titlePrefix =
-        label === 'channel_videos'
-          ? 'videos ZIP'
-          : label === 'stories'
-            ? 'ZIP'
-            : `${label} ZIP`;
+        label === 'channel_media' || label === 'stories'
+          ? 'ZIP'
+          : `${label} ZIP`;
 
       zipSourceRef.current?.close();
       setZipBusy(true);
@@ -780,12 +783,12 @@ export function MediaArchiveWorkspace({
             style={{ textWrap: 'balance' }}
           >
             {isChannel
-              ? 'Save videos from any Telegram channel'
+              ? 'Save photos and videos from any Telegram channel'
               : 'Scan and archive available Telegram stories'}
           </h1>
           <p className="text-[15px] sm:text-base text-[#475569] mt-3 leading-relaxed max-w-[60ch]">
             {isChannel
-              ? 'Paste a Telegram channel invite link (https://t.me/+...), channel link, or @username to scan video posts, preview clips inline, and download individual files or a single ZIP archive.'
+              ? 'Paste a Telegram channel invite link (https://t.me/+...), channel link, or @username to scan photos and videos, preview inline, and download individual files or a single ZIP archive.'
               : 'Enter a public Telegram username or profile link to check profile metadata, detect Today and pinned stories still available, and save individual files or a single ZIP archive.'}
           </p>
         </div>
@@ -927,7 +930,7 @@ export function MediaArchiveWorkspace({
             profile={profile}
             todayCount={counts.active}
             allStoriesCount={items.length}
-            allLabel={isChannel ? 'All videos' : 'All stories'}
+            allLabel={isChannel ? 'All media' : 'All stories'}
             archivedCount={isChannel ? 0 : counts.archived}
             totalBytes={counts.totalBytes}
           />
@@ -950,7 +953,7 @@ export function MediaArchiveWorkspace({
       {/* Results Toolbar + Gallery */}
       {items.length > 0 ? (
         <section
-          aria-label={isChannel ? 'Detected channel videos' : 'Detected stories'}
+          aria-label={isChannel ? 'Detected channel media' : 'Detected stories'}
           className="mb-12"
         >
           {/* Toolbar */}
@@ -958,8 +961,10 @@ export function MediaArchiveWorkspace({
             <div className="flex flex-wrap items-center gap-1 p-1 bg-[#EAECEF] rounded-lg w-fit">
               {(isChannel
                 ? ([
-                    { id: 'all', label: `All videos (${items.length})` },
+                    { id: 'all', label: `All media (${items.length})` },
                     { id: 'today', label: `Today (${counts.active})` },
+                    { id: 'video', label: `Videos (${counts.video})` },
+                    { id: 'photo', label: `Photos (${counts.photo})` },
                   ] as { id: FilterKey; label: string }[])
                 : ([
                     { id: 'all', label: `All stories (${items.length})` },
@@ -1039,13 +1044,11 @@ export function MediaArchiveWorkspace({
                 <Archive className="w-3.5 h-3.5" />
                 {zipBusy
                   ? 'Packing ZIP…'
-                  : isChannel
+                  : selectionSummary.kind === 'videos'
                     ? `Download Videos ZIP (${selectedTokens.size})`
-                    : selectionSummary.kind === 'videos'
-                      ? `Download Videos ZIP (${selectedTokens.size})`
-                      : selectionSummary.kind === 'photos'
-                        ? `Download Photos ZIP (${selectedTokens.size})`
-                        : `Download ZIP (${selectedTokens.size})`}
+                    : selectionSummary.kind === 'photos'
+                      ? `Download Photos ZIP (${selectedTokens.size})`
+                      : `Download ZIP (${selectedTokens.size})`}
               </button>
             </div>
           </div>
@@ -1076,32 +1079,30 @@ export function MediaArchiveWorkspace({
                 >
                   Today only ({counts.active})
                 </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    aria-pressed={onlyVideosSelected}
-                    disabled={counts.video === 0}
-                    onClick={() => selectByType('video')}
-                    className={`px-2.5 py-1.5 rounded-md border transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap tabular-nums ${
-                      onlyVideosSelected ? activeCls : inactiveCls
-                    }`}
-                  >
-                    Videos only ({counts.video})
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={onlyPhotosSelected}
-                    disabled={counts.photo === 0}
-                    onClick={() => selectByType('photo')}
-                    className={`px-2.5 py-1.5 rounded-md border transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap tabular-nums ${
-                      onlyPhotosSelected ? activeCls : inactiveCls
-                    }`}
-                  >
-                    Photos only ({counts.photo})
-                  </button>
-                </>
-              )}
+              ) : null}
+
+              <button
+                type="button"
+                aria-pressed={onlyVideosSelected}
+                disabled={counts.video === 0}
+                onClick={() => selectByType('video')}
+                className={`px-2.5 py-1.5 rounded-md border transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap tabular-nums ${
+                  onlyVideosSelected ? activeCls : inactiveCls
+                }`}
+              >
+                Videos only ({counts.video})
+              </button>
+              <button
+                type="button"
+                aria-pressed={onlyPhotosSelected}
+                disabled={counts.photo === 0}
+                onClick={() => selectByType('photo')}
+                className={`px-2.5 py-1.5 rounded-md border transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap tabular-nums ${
+                  onlyPhotosSelected ? activeCls : inactiveCls
+                }`}
+              >
+                Photos only ({counts.photo})
+              </button>
 
               {filter !== 'all' && filteredItems.length > 0 ? (
                 <button
@@ -1126,7 +1127,7 @@ export function MediaArchiveWorkspace({
             </div>
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-              {!isChannel && counts.video > 0 ? (
+              {counts.video > 0 ? (
                 <button
                   type="button"
                   disabled={zipBusy}
@@ -1136,7 +1137,7 @@ export function MediaArchiveWorkspace({
                   Save videos ZIP ({counts.video})
                 </button>
               ) : null}
-              {!isChannel && counts.photo > 0 ? (
+              {counts.photo > 0 ? (
                 <button
                   type="button"
                   disabled={zipBusy}
@@ -1158,10 +1159,10 @@ export function MediaArchiveWorkspace({
               <p className="text-sm text-[#475569]">
                 {filter === 'today'
                   ? isChannel
-                    ? 'No videos were posted in this channel in the last 24 hours.'
+                    ? 'No photos or videos were posted in this channel in the last 24 hours.'
                     : 'No stories are currently posted live on this profile right now.'
                   : isChannel
-                    ? 'No videos match this filter.'
+                    ? 'No media posts match this filter.'
                     : 'No stories match this filter. Switch back to All stories to view every detected story.'}
               </p>
               <button
@@ -1169,7 +1170,7 @@ export function MediaArchiveWorkspace({
                 onClick={() => setFilter('all')}
                 className="mt-4 px-4 py-2 text-xs font-medium text-[#0077B6] border border-[#BAE6FD] rounded-lg hover:bg-[#F0F9FF] transition-colors cursor-pointer"
               >
-                {isChannel ? 'Show all videos' : 'Show all stories'}
+                {isChannel ? 'Show all media' : 'Show all stories'}
               </button>
             </div>
           ) : groupedSections ? (
@@ -1263,7 +1264,7 @@ export function MediaArchiveWorkspace({
       {previewItem ? (
         <StoryLightbox
           story={previewItem}
-          itemLabel={isChannel ? 'Video' : 'Story'}
+          itemLabel={isChannel ? (previewItem.type === 'video' ? 'Video' : 'Photo') : 'Story'}
           externalLinkLabel={isChannel ? 'Open post on Telegram' : 'Open story on Telegram'}
           hasPrev={previewIndex > 0}
           hasNext={previewIndex < filteredItems.length - 1}

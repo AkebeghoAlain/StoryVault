@@ -1,28 +1,53 @@
+export type WorkspaceTab = 'stories' | 'channel_videos';
+
 interface TopBarProps {
+  activeTab: WorkspaceTab;
+  onSelectTab: (tab: WorkspaceTab) => void;
   onNewScan: () => void;
 }
 
-export function TopBar({ onNewScan }: TopBarProps) {
+export function TopBar({ activeTab, onSelectTab, onNewScan }: TopBarProps) {
+  const tabClass = (tab: WorkspaceTab) =>
+    `relative py-5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+      activeTab === tab
+        ? 'text-[#0077B6] font-semibold after:absolute after:bottom-0 after:inset-x-0 after:h-[2px] after:bg-[#0077B6]'
+        : 'text-[#475569] hover:text-[#0F172A] font-medium'
+    }`;
+
   return (
     <header className="sticky top-0 z-30 bg-[#FFFFFF]/95 backdrop-blur-sm border-b border-[#E4E7EC]">
       <div className="max-w-[1160px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-        <a
-          href="#scanner"
-          className="font-display text-lg font-bold tracking-tight text-[#0F172A] whitespace-nowrap shrink-0"
+        <button
+          type="button"
+          onClick={() => onSelectTab('stories')}
+          className="font-display text-lg font-bold tracking-tight text-[#0F172A] whitespace-nowrap shrink-0 cursor-pointer"
         >
           StoryVault
-        </a>
+        </button>
 
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#475569]">
-          <a
-            href="#scanner"
-            className="hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0"
+        <nav
+          aria-label="Primary sections"
+          className="hidden md:flex items-center gap-7 text-sm"
+        >
+          <button
+            type="button"
+            aria-current={activeTab === 'stories' ? 'page' : undefined}
+            onClick={() => onSelectTab('stories')}
+            className={tabClass('stories')}
           >
-            Scanner
-          </a>
+            Story Saver
+          </button>
+          <button
+            type="button"
+            aria-current={activeTab === 'channel_videos' ? 'page' : undefined}
+            onClick={() => onSelectTab('channel_videos')}
+            className={tabClass('channel_videos')}
+          >
+            Channel Videos
+          </button>
           <a
             href="#how-it-works"
-            className="hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0"
+            className="text-[#475569] hover:text-[#0F172A] font-medium transition-colors whitespace-nowrap shrink-0"
           >
             How It Works
           </a>

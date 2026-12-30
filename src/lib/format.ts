@@ -72,9 +72,9 @@ export function formatAccountType(type: string): string {
   }
 }
 
-export function loadRecentScans(): RecentScanEntry[] {
+export function loadRecentScans(storageKey = RECENT_KEY): RecentScanEntry[] {
   try {
-    const raw = window.localStorage.getItem(RECENT_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -84,22 +84,22 @@ export function loadRecentScans(): RecentScanEntry[] {
   }
 }
 
-export function saveRecentScan(entry: RecentScanEntry): RecentScanEntry[] {
-  const existing = loadRecentScans().filter(
+export function saveRecentScan(entry: RecentScanEntry, storageKey = RECENT_KEY): RecentScanEntry[] {
+  const existing = loadRecentScans(storageKey).filter(
     (item) => item.username.toLowerCase() !== entry.username.toLowerCase()
   );
   const next = [entry, ...existing].slice(0, MAX_RECENT);
   try {
-    window.localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    window.localStorage.setItem(storageKey, JSON.stringify(next));
   } catch {
     // Ignore storage quota errors
   }
   return next;
 }
 
-export function clearRecentScans(): void {
+export function clearRecentScans(storageKey = RECENT_KEY): void {
   try {
-    window.localStorage.removeItem(RECENT_KEY);
+    window.localStorage.removeItem(storageKey);
   } catch {
     // Ignore storage errors
   }

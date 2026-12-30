@@ -1,4 +1,5 @@
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{4,32}$/;
+const INVITE_HASH_REGEX = /^[a-zA-Z0-9_-]{8,64}$/;
 
 const ALLOWED_TELEGRAM_HOSTS = new Set([
   't.me',
@@ -10,8 +11,9 @@ const ALLOWED_TELEGRAM_HOSTS = new Set([
 ]);
 
 export interface ParsedTelegramInput {
-  username: string;
+  username: string | null;
   directStoryId: number | null;
+  inviteHash: string | null;
 }
 
 export function parseTelegramInput(rawInput: string): ParsedTelegramInput | null {
@@ -43,6 +45,32 @@ export function parseTelegramInput(rawInput: string): ParsedTelegramInput | null
       return null;
     }
 
+    // Invite link format: https://t.me/+<hash>
+    if (segments[0].startsWith('+')) {
+      const hash = segments[0].slice(1);
+      if (!INVITE_HASH_REGEX.test(hash)) {
+        return null;
+      }
+      return {
+        username: null,
+        directStoryId: null,
+        inviteHash: hash,
+      };
+    }
+
+    // Legacy invite link format: https://t.me/joinchat/<hash>
+    if (segments[0].toLowerCase() === 'joinchat' && segments.length >= 2) {
+      const hash = segments[1];
+      if (!INVITE_HASH_REGEX.test(hash)) {
+        return null;
+      }
+      return {
+        username: null,
+        directStoryId: null,
+        inviteHash: hash,
+      };
+    }
+
     const candidateUser = segments[0];
     if (!USERNAME_REGEX.test(candidateUser)) {
       return null;
@@ -53,19 +81,43 @@ export function parseTelegramInput(rawInput: string): ParsedTelegramInput | null
       return {
         username: candidateUser,
         directStoryId: Number.parseInt(segments[2], 10),
+        inviteHash: null,
+      };
+    }
+
+    // Direct channel post URL format: https://t.me/<channel>/<postId>
+    if (segments.length >= 2 && /^\d{1,12}$/.test(segments[1])) {
+      return {
+        username: candidateUser,
+        directStoryId: Number.parseInt(segments[1], 10),
+        inviteHash: null,
       };
     }
 
     return {
       username: candidateUser,
       directStoryId: null,
+      inviteHash: null,
     };
   }
 
-  // Handle t.me/<username> without scheme
+  // Handle t.me/... or telegram.me/... without scheme
   const withoutScheme = trimmed.replace(/^(?:www\.)?(?:t\.me|telegram\.me)\//i, '');
   if (withoutScheme !== trimmed) {
     return parseTelegramInput(`https://t.me/${withoutScheme}`);
+  }
+
+  // Handle raw +<inviteHash>
+  if (trimmed.startsWith('+')) {
+    const hash = trimmed.slice(1);
+    if (!INVITE_HASH_REGEX.test(hash)) {
+      return null;
+    }
+    return {
+      username: null,
+      directStoryId: null,
+      inviteHash: hash,
+    };
   }
 
   // Handle plain username with optional leading @
@@ -77,11 +129,16 @@ export function parseTelegramInput(rawInput: string): ParsedTelegramInput | null
   return {
     username: cleaned,
     directStoryId: null,
+    inviteHash: null,
   };
 }
 
 export function isValidUsername(username: string): boolean {
   return USERNAME_REGEX.test(username);
+}
+
+export function isValidInviteHash(hash: string): boolean {
+  return INVITE_HASH_REGEX.test(hash);
 }
 
 /**

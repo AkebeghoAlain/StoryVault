@@ -9,6 +9,8 @@ interface StoryLightboxProps {
   hasNext: boolean;
   downloading: boolean;
   downloadPercent: number | null;
+  itemLabel?: string;
+  externalLinkLabel?: string;
   onClose: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -21,6 +23,8 @@ export function StoryLightbox({
   hasNext,
   downloading,
   downloadPercent,
+  itemLabel = 'Story',
+  externalLinkLabel = 'Open story on Telegram',
   onClose,
   onPrev,
   onNext,
@@ -95,10 +99,12 @@ export function StoryLightbox({
           <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#E4E7EC]">
             <div>
               <h3 className="text-lg font-semibold text-[#0F172A]">
-                Story #{story.id}
+                {itemLabel} #{story.id}
               </h3>
               <p className="text-xs font-mono text-[#64748B] mt-0.5">
-                @{story.username}
+                {story.username.startsWith('channel_') || story.username.startsWith('invite_')
+                  ? 'Private channel'
+                  : `@${story.username}`}
               </p>
             </div>
             <button
@@ -128,13 +134,23 @@ export function StoryLightbox({
                 </dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Availability</dt>
+                <dt className="text-[#64748B]">Category</dt>
                 <dd className="text-[#0F172A] font-medium mt-0.5">
-                  {story.isActive && story.isPinned
-                    ? 'Active & Pinned'
-                    : story.isActive
-                      ? 'Active (24h)'
-                      : 'Pinned archive'}
+                  {itemLabel === 'Video'
+                    ? story.isActive && story.isPinned
+                      ? 'Today & Pinned'
+                      : story.isActive
+                        ? 'Today (last 24h)'
+                        : story.isPinned
+                          ? 'Pinned post'
+                          : 'Channel post'
+                    : story.isActive && story.isPinned
+                      ? 'Today & Pinned'
+                      : story.isActive
+                        ? 'Today (live on story)'
+                        : story.isPinned
+                          ? 'Pinned on profile'
+                          : 'Archived'}
                 </dd>
               </div>
               <div>
@@ -206,7 +222,7 @@ export function StoryLightbox({
               rel="noopener noreferrer"
               className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-[#475569] hover:text-[#0F172A] border border-[#E4E7EC] hover:border-[#CBD5E1] rounded-lg transition-colors"
             >
-              Open story on Telegram
+              {externalLinkLabel}
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>

@@ -16,9 +16,9 @@ interface CachedStoryRef {
 }
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
-const MAX_CACHE_ENTRIES = 10000;
-const MAX_THUMB_CACHE = 1000;
-const THUMB_CONCURRENCY = 6;
+const MAX_CACHE_ENTRIES = 3000;
+const MAX_THUMB_CACHE = 300;
+const THUMB_CONCURRENCY = 4;
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 200; // Safety guard: up to 20,000 stories per source
 
@@ -99,6 +99,18 @@ export function isMtprotoConfigured(): boolean {
   const apiHash = (process.env.TELEGRAM_API_HASH || '').trim();
   const session = (process.env.TELEGRAM_SESSION || '').trim();
   return Number.isFinite(apiId) && apiId > 0 && apiHash.length >= 16 && session.length >= 20;
+}
+
+export async function disconnectTelegramClient(): Promise<void> {
+  if (clientInstance) {
+    try {
+      await clientInstance.disconnect();
+    } catch {
+      // Ignore disconnect errors during shutdown
+    }
+    clientInstance = null;
+  }
+  clientPromise = null;
 }
 
 async function loadTelegramModule(): Promise<any> {
@@ -640,6 +652,381 @@ export async function scanPeerStoriesViaMtproto(
     stage: 'thumbnails',
     percent: 96,
     message: `Preparing ${stories.length} ${stories.length === 1 ? 'story' : 'stories'}…`,
+    processedCount: stories.length,
+    totalEstimate: stories.length,
+  });
+
+  return { stories, profilePatch };
+}
+
+function registerChannelVideoMessage(
+  msg: any,
+  handleSlug: string,
+  nowMs: number,
+  buildPostUrl?: (msgId: number) => string
+): StoryItem | null {
+  if (!msg || msg.className !== 'Message') return null;
+  const msgId = toNumber(msg.id);
+  if (msgId === null) return null;
+
+  const media = msg.media;
+  if (!media || media.className !== 'MessageMediaDocument' || !media.document) {
+    return null;
+  }
+
+  const doc = media.document;
+  const docMime = typeof doc.mimeType === 'string' ? doc.mimeType : '';
+  if (docMime && !docMime.startsWith('video/')) {
+    return null;
+  }
+
+  const mimeType = docMime || 'video/mp4';
+  const ext = docMime === 'video/webm' ? 'webm' : 'mp4';
+  const sizeBytes = toNumber(doc.size);
+  const hasThumb = Array.isArray(doc.thumbs) && doc.thumbs.length > 0;
+
+  let durationSec: number | null = null;
+  let width: number | null = null;
+  let height: number | null = null;
+
+  if (Array.isArray(doc.attributes)) {
+    for (const attr of doc.attributes) {
+      if (attr.className === 'DocumentAttributeVideo') {
+        durationSec = toNumber(attr.duration);
+        width = toNumber(attr.w);
+        height = toNumber(attr.h);
+      } else if (attr.className === 'DocumentAttributeImageSize') {
+        width = width ?? toNumber(attr.w);
+        height = height ?? toNumber(attr.h);
+      }
+    }
+  }
+
+  const postedUnix = toNumber(msg.date);
+  const postedMs = postedUnix ? postedUnix * 1000 : nowMs;
+  const postedAt = new Date(postedMs).toISOString();
+  const isToday = nowMs - postedMs <= 24 * 60 * 60 * 1000;
+  const isPinned = Boolean(msg.pinned);
+  const views = toNumber(msg.views);
+  const caption = typeof msg.message === 'string' ? msg.message : '';
+
+  const datePrefix = postedAt.slice(0, 10);
+  const filename = sanitizeFilename(
+    `${handleSlug}_video_${msgId}_${datePrefix}.${ext}`,
+    `video_${msgId}.${ext}`
+  );
+  const token = crypto.randomBytes(16).toString('hex');
+
+  storyCache.set(token, {
+    token,
+    username: handleSlug,
+    storyId: msgId,
+    filename,
+    mimeType,
+    sizeBytes,
+    type: 'video',
+    media,
+    createdAt: Date.now(),
+    hasThumb,
+  });
+
+  return {
+    id: msgId,
+    token,
+    username: handleSlug,
+    type: 'video',
+    postedAt,
+    expiresAt: null,
+    caption,
+    durationSec,
+    width,
+    height,
+    sizeBytes,
+    views,
+    isPinned,
+    isActive: isToday,
+    isArchived: false,
+    filename,
+    mimeType,
+    storyUrl: buildPostUrl
+      ? buildPostUrl(msgId)
+      : `https://t.me/${encodeURIComponent(handleSlug)}/${msgId}`,
+    hasThumb,
+  };
+}
+
+async function resolveChannelEntityByInvite(
+  client: any,
+  Api: any,
+  inviteHash: string,
+  onProgress: (event: MtprotoScanProgress) => void
+): Promise<{ entity: any; peer: any }> {
+  const cacheKey = `invite:${inviteHash}`;
+  const cached = entityCache.get(cacheKey);
+  if (cached && Date.now() - cached.createdAt < CACHE_TTL_MS) {
+    return { entity: cached.entity, peer: cached.peer };
+  }
+
+  onProgress({
+    stage: 'active',
+    percent: 16,
+    message: 'Checking Telegram invite link…',
+  });
+
+  const inviteInfo = await client.invoke(
+    new Api.messages.CheckChatInvite({ hash: inviteHash })
+  );
+
+  let entity: any = null;
+  if (
+    inviteInfo?.className === 'ChatInviteAlready' ||
+    inviteInfo?.className === 'ChatInvitePeek'
+  ) {
+    entity = inviteInfo.chat;
+  } else if (inviteInfo?.className === 'ChatInvite') {
+    if (inviteInfo.requestNeeded) {
+      throw new Error('INVITE_REQUEST_NEEDED');
+    }
+    onProgress({
+      stage: 'active',
+      percent: 20,
+      message: `Joining "${inviteInfo.title || 'channel'}" to read videos…`,
+    });
+    try {
+      const joined = await client.invoke(
+        new Api.messages.ImportChatInvite({ hash: inviteHash })
+      );
+      const chats: any[] = Array.isArray(joined?.chats) ? joined.chats : [];
+      entity = chats[0] ?? null;
+    } catch (joinErr: any) {
+      const joinMsg = typeof joinErr?.message === 'string' ? joinErr.message : '';
+      if (joinMsg.includes('USER_ALREADY_PARTICIPANT')) {
+        const recheck = await client.invoke(
+          new Api.messages.CheckChatInvite({ hash: inviteHash })
+        );
+        entity = recheck?.chat ?? null;
+      } else {
+        throw joinErr;
+      }
+    }
+  }
+
+  if (!entity) {
+    throw new Error('INVITE_HASH_INVALID');
+  }
+
+  const peer = await client.getInputEntity(entity);
+  entityCache.set(cacheKey, { entity, peer, createdAt: Date.now() });
+  return { entity, peer };
+}
+
+export async function scanChannelVideosViaMtproto(
+  target: { username: string | null; inviteHash: string | null },
+  directPostId: number | null,
+  onProgress: (event: MtprotoScanProgress) => void
+): Promise<{ stories: StoryItem[]; profilePatch?: Partial<TelegramProfile> }> {
+  pruneCache();
+
+  const [telegramModule, client] = await Promise.all([
+    loadTelegramModule(),
+    getTelegramClient(),
+  ]);
+  const Api = telegramModule.Api || (telegramModule as any).default?.Api;
+
+  let entity: any;
+  let peer: any;
+
+  if (target.inviteHash) {
+    const resolved = await resolveChannelEntityByInvite(
+      client,
+      Api,
+      target.inviteHash,
+      onProgress
+    );
+    entity = resolved.entity;
+    peer = resolved.peer;
+  } else if (target.username) {
+    const cacheKey = target.username.toLowerCase();
+    const cachedEntity = entityCache.get(cacheKey);
+    if (cachedEntity && Date.now() - cachedEntity.createdAt < CACHE_TTL_MS) {
+      entity = cachedEntity.entity;
+      peer = cachedEntity.peer;
+    } else {
+      entity = await client.getEntity(target.username);
+      peer = await client.getInputEntity(entity);
+      entityCache.set(cacheKey, { entity, peer, createdAt: Date.now() });
+    }
+  } else {
+    throw new Error('USERNAME_INVALID');
+  }
+
+  const entityUsername =
+    typeof entity?.username === 'string' && entity.username.trim()
+      ? entity.username.trim()
+      : null;
+  const numericId = toNumber(entity?.id);
+  const handleSlug = sanitizeFilename(
+    entityUsername ||
+      target.username ||
+      (numericId ? `channel_${numericId}` : `invite_${(target.inviteHash || '').slice(0, 10)}`),
+    'channel'
+  );
+  const displayLabel =
+    entityUsername
+      ? `@${entityUsername}`
+      : typeof entity?.title === 'string' && entity.title.trim()
+        ? entity.title.trim()
+        : target.username
+          ? `@${target.username}`
+          : 'private channel';
+
+  const buildPostUrl = (msgId: number): string => {
+    if (entityUsername) {
+      return `https://t.me/${encodeURIComponent(entityUsername)}/${msgId}`;
+    }
+    if (numericId && numericId > 0) {
+      return `https://t.me/c/${numericId}/${msgId}`;
+    }
+    if (target.inviteHash) {
+      return `https://t.me/+${encodeURIComponent(target.inviteHash)}`;
+    }
+    return `https://t.me/${encodeURIComponent(handleSlug)}/${msgId}`;
+  };
+
+  const profilePatch: Partial<TelegramProfile> = {
+    username: handleSlug,
+    notFound: false,
+  };
+  if (entityUsername) {
+    profilePatch.profileUrl = `https://t.me/${encodeURIComponent(entityUsername)}`;
+  } else if (target.inviteHash) {
+    profilePatch.profileUrl = `https://t.me/+${encodeURIComponent(target.inviteHash)}`;
+  }
+  if (entity?.verified) profilePatch.verified = true;
+  if (entity?.className === 'Channel') {
+    profilePatch.accountType = entity.broadcast ? 'channel' : 'group';
+    if (typeof entity.participantsCount === 'number' && entity.participantsCount > 0) {
+      profilePatch.extraMeta = `${entity.participantsCount.toLocaleString('en-US')} ${entity.broadcast ? 'subscribers' : 'members'}`;
+    }
+  } else if (entity?.className === 'Chat') {
+    profilePatch.accountType = 'group';
+    if (typeof entity.participantsCount === 'number' && entity.participantsCount > 0) {
+      profilePatch.extraMeta = `${entity.participantsCount.toLocaleString('en-US')} members`;
+    }
+  } else if (entity?.className === 'User') {
+    profilePatch.accountType = entity.bot ? 'bot' : 'user';
+  }
+  if (typeof entity?.title === 'string' && entity.title.trim()) {
+    profilePatch.displayName = entity.title.trim();
+  } else if (typeof entity?.firstName === 'string' || typeof entity?.lastName === 'string') {
+    const full = [entity.firstName, entity.lastName].filter(Boolean).join(' ').trim();
+    if (full) profilePatch.displayName = full;
+  }
+
+  const nowMs = Date.now();
+  const seenById = new Map<number, StoryItem>();
+
+  if (directPostId !== null) {
+    onProgress({
+      stage: 'active',
+      percent: 45,
+      message: `Checking post #${directPostId} on ${displayLabel}…`,
+    });
+    const res = await client.invoke(
+      new Api.channels.GetMessages({
+        channel: peer,
+        id: [new Api.InputMessageID({ id: directPostId })],
+      })
+    );
+    const items: any[] = Array.isArray(res?.messages) ? res.messages : [];
+    for (const msg of items) {
+      const parsed = registerChannelVideoMessage(msg, handleSlug, nowMs, buildPostUrl);
+      if (parsed) seenById.set(parsed.id, parsed);
+    }
+    return {
+      stories: Array.from(seenById.values()),
+      profilePatch,
+    };
+  }
+
+  onProgress({
+    stage: 'active',
+    percent: 24,
+    message: `Scanning videos in ${displayLabel}…`,
+  });
+
+  const maxVideoPages = 100; // Safety guard: up to 10,000 videos per channel
+  let offsetId = 0;
+  let totalCount = 0;
+  let fetchedRaw = 0;
+
+  for (let page = 0; page < maxVideoPages; page += 1) {
+    const res = await client.invoke(
+      new Api.messages.Search({
+        peer,
+        q: '',
+        filter: new Api.InputMessagesFilterVideo(),
+        minDate: 0,
+        maxDate: 0,
+        offsetId,
+        addOffset: 0,
+        limit: PAGE_LIMIT,
+        maxId: 0,
+        minId: 0,
+        hash: 0,
+      })
+    );
+
+    const pageTotal = toNumber(res?.count) ?? 0;
+    if (pageTotal > totalCount) totalCount = pageTotal;
+
+    const batch: any[] = Array.isArray(res?.messages) ? res.messages : [];
+    if (batch.length === 0) break;
+
+    for (const msg of batch) {
+      const parsed = registerChannelVideoMessage(msg, handleSlug, nowMs, buildPostUrl);
+      if (parsed && !seenById.has(parsed.id)) {
+        seenById.set(parsed.id, parsed);
+      }
+    }
+
+    fetchedRaw += batch.length;
+    const ratio =
+      totalCount > 0
+        ? Math.min(fetchedRaw / totalCount, 1)
+        : Math.min((page + 1) / 5, 0.9);
+    const pct = Math.round(30 + ratio * 64);
+
+    onProgress({
+      stage: 'pinned',
+      percent: pct,
+      message:
+        totalCount > 0
+          ? `Scanning channel videos (${Math.min(fetchedRaw, totalCount)} of ${totalCount})…`
+          : `Scanning channel videos (${seenById.size} found)…`,
+      processedCount: seenById.size,
+      totalEstimate: totalCount > 0 ? Math.max(totalCount, seenById.size) : undefined,
+    });
+
+    const minId = getMinBatchId(batch);
+    const shouldContinue =
+      minId !== null &&
+      minId > 0 &&
+      minId !== offsetId &&
+      (totalCount > 0 ? fetchedRaw < totalCount : batch.length >= PAGE_LIMIT);
+
+    if (!shouldContinue) break;
+    offsetId = minId;
+  }
+
+  const stories = Array.from(seenById.values()).sort(
+    (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime()
+  );
+
+  onProgress({
+    stage: 'thumbnails',
+    percent: 96,
+    message: `Preparing ${stories.length} ${stories.length === 1 ? 'video' : 'videos'}…`,
     processedCount: stories.length,
     totalEstimate: stories.length,
   });

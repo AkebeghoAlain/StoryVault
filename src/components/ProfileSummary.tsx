@@ -5,16 +5,18 @@ import { formatAccountType, formatBytes } from '../lib/format.ts';
 
 interface ProfileSummaryProps {
   profile: TelegramProfile;
-  activeCount: number;
-  pinnedCount: number;
+  todayCount: number;
+  allStoriesCount: number;
+  allLabel?: string;
   archivedCount?: number;
   totalBytes: number;
 }
 
 export function ProfileSummary({
   profile,
-  activeCount,
-  pinnedCount,
+  todayCount,
+  allStoriesCount,
+  allLabel = 'All stories',
   archivedCount = 0,
   totalBytes,
 }: ProfileSummaryProps) {
@@ -28,7 +30,7 @@ export function ProfileSummary({
     .map((part) => part[0]?.toUpperCase() || '')
     .join('') || profile.username.slice(0, 2).toUpperCase();
 
-  const totalStories = activeCount + pinnedCount + archivedCount;
+  const totalStories = allStoriesCount;
 
   return (
     <section
@@ -71,9 +73,15 @@ export function ProfileSummary({
               </div>
 
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[#64748B] mt-0.5">
-                <span className="font-mono text-[13px] text-[#475569]">
-                  @{profile.username}
-                </span>
+                {profile.profileUrl.includes('/+') ||
+                profile.username.startsWith('channel_') ||
+                profile.username.startsWith('invite_') ? (
+                  <span className="text-[13px] text-[#475569]">Private invite link</span>
+                ) : (
+                  <span className="font-mono text-[13px] text-[#475569]">
+                    @{profile.username}
+                  </span>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>{formatAccountType(profile.accountType)}</span>
                 {profile.extraMeta ? (
@@ -105,15 +113,15 @@ export function ProfileSummary({
           {totalStories > 0 ? (
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 mt-4 pt-4 border-t border-[#E4E7EC] text-sm">
               <div>
-                <span className="text-[#64748B] mr-1.5">Active</span>
+                <span className="text-[#64748B] mr-1.5">Today</span>
                 <span className="font-mono font-medium tabular-nums text-[#0F172A]">
-                  {activeCount}
+                  {todayCount}
                 </span>
               </div>
               <div>
-                <span className="text-[#64748B] mr-1.5">Pinned archive</span>
+                <span className="text-[#64748B] mr-1.5">{allLabel}</span>
                 <span className="font-mono font-medium tabular-nums text-[#0F172A]">
-                  {pinnedCount}
+                  {allStoriesCount}
                 </span>
               </div>
               {archivedCount > 0 ? (

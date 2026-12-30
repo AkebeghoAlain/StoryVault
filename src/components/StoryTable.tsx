@@ -6,6 +6,7 @@ interface StoryTableProps {
   stories: StoryItem[];
   selectedTokens: Set<string>;
   downloadingToken: string | null;
+  itemNoun?: string;
   onToggleSelect: (token: string) => void;
   onToggleAllVisible: () => void;
   onPreview: (story: StoryItem) => void;
@@ -16,6 +17,7 @@ export function StoryTable({
   stories,
   selectedTokens,
   downloadingToken,
+  itemNoun = 'story',
   onToggleSelect,
   onToggleAllVisible,
   onPreview,
@@ -61,12 +63,12 @@ export function StoryTable({
               const isDownloading = downloadingToken === story.token;
               const availability =
                 [
-                  story.isActive ? 'Active' : '',
+                  story.isActive ? 'Today' : '',
                   story.isPinned ? 'Pinned' : '',
                   !story.isActive && !story.isPinned && story.isArchived ? 'Archived' : '',
                 ]
                   .filter(Boolean)
-                  .join(' / ') || 'Available';
+                  .join(' / ') || (itemNoun === 'video' ? 'Earlier post' : 'Available');
 
               return (
                 <tr

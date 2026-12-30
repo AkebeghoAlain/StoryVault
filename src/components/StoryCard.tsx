@@ -7,6 +7,7 @@ interface StoryCardProps {
   story: StoryItem;
   selected: boolean;
   downloading: boolean;
+  itemNoun?: string;
   onToggleSelect: (token: string) => void;
   onPreview: (story: StoryItem) => void;
   onDownload: (story: StoryItem) => void;
@@ -16,6 +17,7 @@ export function StoryCard({
   story,
   selected,
   downloading,
+  itemNoun = 'story',
   onToggleSelect,
   onPreview,
   onDownload,
@@ -24,12 +26,12 @@ export function StoryCard({
   const durationLabel = story.type === 'video' ? formatDuration(story.durationSec) : '';
   const statusLabel =
     [
-      story.isActive ? 'Active' : '',
+      story.isActive ? 'Today' : '',
       story.isPinned ? 'Pinned' : '',
       !story.isActive && !story.isPinned && story.isArchived ? 'Archived' : '',
     ]
       .filter(Boolean)
-      .join(' · ') || 'Available';
+      .join(' · ') || (itemNoun === 'video' ? 'Channel post' : 'Available');
 
   return (
     <article

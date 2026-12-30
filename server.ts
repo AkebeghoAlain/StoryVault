@@ -7,16 +7,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ScanProgressEvent, TelegramProfile, ZipProgressEvent } from './src/shared/types.ts';
 import {
+  disconnectTelegramClient,
   downloadStoryMediaBuffer,
   getCachedStoryRef,
   getStoryThumbnailBuffer,
   isMtprotoConfigured,
+  scanChannelVideosViaMtproto,
   scanPeerStoriesViaMtproto,
 } from './server/mtproto.ts';
-import { fetchPublicTelegramProfile, getCachedAvatarUrl } from './server/publicProfile.ts';
+import {
+  fetchPublicTelegramInviteProfile,
+  fetchPublicTelegramProfile,
+  getCachedAvatarUrl,
+  getCachedInviteAvatarUrl,
+} from './server/publicProfile.ts';
 import {
   createRateLimiter,
   isAllowedTelegramMediaUrl,
+  isValidInviteHash,
   isValidUsername,
   parseTelegramInput,
   sanitizeFilename,
@@ -91,6 +99,11 @@ function sendSse(res: express.Response, data: unknown) {
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
 
+// Lightweight health check for free-tier uptime monitors and container probes
+app.get('/api/healthz', (_req, res) => {
+  res.json({ ok: true });
+});
+
 // Capabilities check (exposes only boolean readiness, never secret values)
 app.get('/api/capabilities', (_req, res) => {
   res.json({
@@ -106,16 +119,37 @@ app.get('/api/avatar', async (req, res) => {
   }
 
   const rawUsername = typeof req.query.username === 'string' ? req.query.username.trim() : '';
-  if (!isValidUsername(rawUsername)) {
+  const rawInvite = typeof req.query.invite === 'string' ? req.query.invite.trim() : '';
+
+  if (!rawUsername && !rawInvite) {
+    res.status(400).send('Invalid username');
+    return;
+  }
+
+  if (rawInvite && !isValidInviteHash(rawInvite)) {
+    res.status(400).send('Invalid invite hash');
+    return;
+  }
+
+  if (!rawInvite && !isValidUsername(rawUsername)) {
     res.status(400).send('Invalid username');
     return;
   }
 
   try {
-    let rawAvatarUrl = getCachedAvatarUrl(rawUsername);
-    if (rawAvatarUrl === undefined) {
-      const pub = await fetchPublicTelegramProfile(rawUsername);
-      rawAvatarUrl = pub.rawAvatarUrl;
+    let rawAvatarUrl: string | null | undefined;
+    if (rawInvite) {
+      rawAvatarUrl = getCachedInviteAvatarUrl(rawInvite);
+      if (rawAvatarUrl === undefined) {
+        const pub = await fetchPublicTelegramInviteProfile(rawInvite);
+        rawAvatarUrl = pub.rawAvatarUrl;
+      }
+    } else {
+      rawAvatarUrl = getCachedAvatarUrl(rawUsername);
+      if (rawAvatarUrl === undefined) {
+        const pub = await fetchPublicTelegramProfile(rawUsername);
+        rawAvatarUrl = pub.rawAvatarUrl;
+      }
     }
     if (!rawAvatarUrl || !isAllowedTelegramMediaUrl(rawAvatarUrl)) {
       res.status(404).send('Avatar not available');
@@ -181,12 +215,16 @@ app.get('/api/scan/stream', async (req, res) => {
     }
   };
 
-  if (!parsed) {
+  if (!parsed || !parsed.username) {
     push({
       stage: 'error',
       percent: 0,
-      message: 'Invalid Telegram username or link.',
-      error: 'Enter a valid Telegram username (for example @durov) or a https://t.me/username link.',
+      message: parsed?.inviteHash
+        ? 'Invite links are supported in the Channel Videos tab.'
+        : 'Invalid Telegram username or link.',
+      error: parsed?.inviteHash
+        ? 'Switch to the Channel Videos tab to scan private invite links like https://t.me/+... For Story Saver, enter a public @username or profile link.'
+        : 'Enter a valid Telegram username (for example @durov) or a https://t.me/username link.',
     });
     res.end();
     return;
@@ -436,6 +474,354 @@ app.get('/api/scan/stream', async (req, res) => {
   }
 });
 
+// SSE Channel Videos Scan Stream
+app.get('/api/channel/scan/stream', async (req, res) => {
+  if (!scanRateLimit(getClientKey(req))) {
+    res.status(429).json({ error: 'Rate limit exceeded. Please wait a moment and try again.' });
+    return;
+  }
+
+  const rawInput = typeof req.query.input === 'string' ? req.query.input : '';
+  const parsed = parseTelegramInput(rawInput);
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+    }
+  });
+
+  const push = (event: ScanProgressEvent) => {
+    if (!clientClosed && !res.writableEnded) {
+      sendSse(res, event);
+    }
+  };
+
+  if (!parsed || (!parsed.username && !parsed.inviteHash)) {
+    push({
+      stage: 'error',
+      percent: 0,
+      message: 'Invalid Telegram channel username or link.',
+      error: 'Enter a valid Telegram channel link (for example https://t.me/+invitehash or https://t.me/channel) or @channel username.',
+    });
+    res.end();
+    return;
+  }
+
+  const { username, inviteHash, directStoryId } = parsed;
+  const targetLabel = username ? `@${username}` : 'invite link';
+  const fallbackSlug = username || `invite_${(inviteHash || '').slice(0, 10)}`;
+  const targetProfileUrl = username
+    ? `https://t.me/${encodeURIComponent(username)}`
+    : `https://t.me/+${encodeURIComponent(inviteHash || '')}`;
+  const configured = isMtprotoConfigured();
+
+  push({
+    stage: 'validating',
+    percent: 10,
+    message: `Validating ${targetLabel}…`,
+    mtprotoConfigured: configured,
+  });
+
+  const fallbackProfile: TelegramProfile = {
+    username: fallbackSlug,
+    displayName: username ? `@${username}` : 'Private Telegram Channel',
+    bio: '',
+    avatarUrl: null,
+    verified: false,
+    accountType: 'channel',
+    extraMeta: null,
+    profileUrl: targetProfileUrl,
+    notFound: false,
+  };
+
+  const fetchPreviewProfile = () =>
+    inviteHash
+      ? fetchPublicTelegramInviteProfile(inviteHash)
+      : fetchPublicTelegramProfile(username!);
+
+  if (!configured) {
+    try {
+      const pubResult = await fetchPreviewProfile();
+      if (pubResult.profile.notFound) {
+        push({
+          stage: 'complete',
+          percent: 100,
+          message: username
+            ? `No public channel found for @${username}.`
+            : 'This Telegram invite link appears invalid or expired.',
+          profile: pubResult.profile,
+          stories: [],
+          mtprotoConfigured: false,
+          notice: {
+            code: inviteHash ? 'INVITE_INVALID' : 'PROFILE_NOT_FOUND',
+            title: username
+              ? `Channel @${username} was not found`
+              : 'Invite link is invalid or expired',
+            detail: username
+              ? 'Check the spelling or verify that this channel exists on Telegram.'
+              : 'Double-check the full https://t.me/+... invite link or request a fresh invite link.',
+          },
+        });
+      } else {
+        push({
+          stage: 'complete',
+          percent: 100,
+          message: `Loaded public preview for ${pubResult.profile.displayName}.`,
+          profile: pubResult.profile,
+          stories: [],
+          mtprotoConfigured: false,
+          notice: {
+            code: 'MTPROTO_NOT_CONFIGURED',
+            title: 'Channel video scanning requires Telegram MTProto session credentials',
+            detail:
+              'Add TELEGRAM_API_ID, TELEGRAM_API_HASH, and TELEGRAM_SESSION to your server environment variables to scan and download videos from Telegram channels.',
+          },
+        });
+      }
+    } catch (err) {
+      push({
+        stage: 'error',
+        percent: 0,
+        message: 'Could not reach Telegram channel.',
+        error: err instanceof Error ? err.message : 'Unable to fetch Telegram channel metadata.',
+        mtprotoConfigured: false,
+      });
+    } finally {
+      res.end();
+    }
+    return;
+  }
+
+  let latestPublicProfile = fallbackProfile;
+  const publicProfilePromise = fetchPreviewProfile()
+    .then((resPub) => {
+      latestPublicProfile = resPub.profile;
+      if (!resPub.profile.notFound) {
+        push({
+          stage: 'profile',
+          percent: 18,
+          message: `Loaded channel details for ${resPub.profile.displayName}…`,
+          profile: resPub.profile,
+          mtprotoConfigured: true,
+        });
+      }
+      return resPub.profile;
+    })
+    .catch(() => fallbackProfile);
+
+  try {
+    push({
+      stage: 'profile',
+      percent: 14,
+      message: inviteHash
+        ? 'Resolving Telegram invite link and scanning videos…'
+        : `Resolving @${username} and scanning channel videos…`,
+      mtprotoConfigured: true,
+    });
+
+    const [mtprotoResult, publicProfile] = await Promise.all([
+      scanChannelVideosViaMtproto(
+        { username, inviteHash },
+        directStoryId,
+        (progress) => {
+          push({
+            stage: progress.stage,
+            percent: progress.percent,
+            message: progress.message,
+            processedCount: progress.processedCount,
+            totalEstimate: progress.totalEstimate,
+            profile: latestPublicProfile,
+            mtprotoConfigured: true,
+          });
+        }
+      ),
+      publicProfilePromise,
+    ]);
+
+    if (clientClosed) {
+      res.end();
+      return;
+    }
+
+    const mergedProfile = {
+      ...publicProfile,
+      ...mtprotoResult.profilePatch,
+    };
+
+    const count = mtprotoResult.stories.length;
+    const summaryLabel = mergedProfile.displayName || targetLabel;
+    push({
+      stage: 'complete',
+      percent: 100,
+      message:
+        count === 0
+          ? `Scan complete — no videos found in ${summaryLabel}.`
+          : `Found ${count} ${count === 1 ? 'video' : 'videos'} in ${summaryLabel}.`,
+      profile: mergedProfile,
+      stories: mtprotoResult.stories,
+      processedCount: count,
+      totalEstimate: count,
+      mtprotoConfigured: true,
+      notice:
+        count === 0
+          ? {
+              code: 'NO_STORIES',
+              title: 'No videos currently available in this channel',
+              detail:
+                'This channel has no video posts visible to your Telegram session.',
+            }
+          : undefined,
+    });
+  } catch (err: any) {
+    const profile = await publicProfilePromise;
+    const msg = typeof err?.message === 'string' ? err.message : '';
+    if (msg === 'MTPROTO_AUTH_ERROR') {
+      push({
+        stage: 'complete',
+        percent: 100,
+        message: 'Telegram session authorization failed.',
+        profile,
+        stories: [],
+        mtprotoConfigured: false,
+        notice: {
+          code: 'MTPROTO_AUTH_ERROR',
+          title: 'Telegram session is expired or invalid',
+          detail:
+            'Verify that TELEGRAM_API_ID, TELEGRAM_API_HASH, and TELEGRAM_SESSION are valid in your server environment and restart the server.',
+        },
+      });
+    } else if (
+      msg.includes('INVITE_REQUEST_NEEDED') ||
+      msg.includes('INVITE_REQUEST_SENT')
+    ) {
+      push({
+        stage: 'complete',
+        percent: 100,
+        message: 'Admin approval is required to access this channel.',
+        profile,
+        stories: [],
+        mtprotoConfigured: true,
+        notice: {
+          code: 'INVITE_APPROVAL_REQUIRED',
+          title: 'This channel requires admin approval to join',
+          detail:
+            'Join the channel with your Telegram account first and wait for an admin to approve your request, then scan the invite link again.',
+        },
+      });
+    } else if (
+      msg.includes('INVITE_HASH_INVALID') ||
+      msg.includes('INVITE_HASH_EXPIRED') ||
+      msg.includes('INVITE_HASH_EMPTY')
+    ) {
+      push({
+        stage: 'complete',
+        percent: 100,
+        message: 'This Telegram invite link is invalid or expired.',
+        profile: { ...profile, notFound: true },
+        stories: [],
+        mtprotoConfigured: true,
+        notice: {
+          code: 'INVITE_INVALID',
+          title: 'Invite link is invalid or expired',
+          detail:
+            'Double-check the full https://t.me/+... link or request a fresh invite link from the channel.',
+        },
+      });
+    } else if (msg.includes('CHANNEL_PRIVATE')) {
+      push({
+        stage: 'complete',
+        percent: 100,
+        message: 'This channel is private and cannot be accessed.',
+        profile,
+        stories: [],
+        mtprotoConfigured: true,
+        notice: {
+          code: 'INVITE_INVALID',
+          title: 'Unable to access private channel',
+          detail:
+            'Your Telegram session does not have access to this channel. Make sure your account is a member or has not been banned.',
+        },
+      });
+    } else if (msg.includes('CHANNELS_TOO_MUCH')) {
+      push({
+        stage: 'complete',
+        percent: 100,
+        message: 'Telegram channel limit reached on your session account.',
+        profile,
+        stories: [],
+        mtprotoConfigured: true,
+        notice: {
+          code: 'RATE_LIMITED',
+          title: 'Your Telegram account has joined too many channels',
+          detail:
+            'Leave a few unused channels on the Telegram session account before joining a new private invite link.',
+        },
+      });
+    } else if (
+      msg.includes('USERNAME_NOT_OCCUPIED') ||
+      msg.includes('USERNAME_INVALID') ||
+      msg.includes('Cannot find any entity') ||
+      msg.includes('No user has')
+    ) {
+      push({
+        stage: 'complete',
+        percent: 100,
+        message: username
+          ? `No Telegram channel found for @${username}.`
+          : 'This Telegram channel link could not be resolved.',
+        profile: { ...profile, notFound: true },
+        stories: [],
+        mtprotoConfigured: true,
+        notice: {
+          code: 'PROFILE_NOT_FOUND',
+          title: username
+            ? `Channel @${username} was not found`
+            : 'Channel link was not found',
+          detail: 'Check the spelling or verify that this channel link is valid on Telegram.',
+        },
+      });
+    } else if (
+      msg.includes('FLOOD_WAIT') ||
+      err?.errorMessage === 'FLOOD' ||
+      /a wait of (\d+) seconds/i.test(msg)
+    ) {
+      push({
+        stage: 'complete',
+        percent: 100,
+        message: 'Telegram rate limit reached.',
+        profile,
+        stories: [],
+        mtprotoConfigured: true,
+        notice: {
+          code: 'RATE_LIMITED',
+          title: 'Telegram temporarily rate-limited this request',
+          detail: 'Wait a short while before scanning this channel again.',
+        },
+      });
+    } else {
+      push({
+        stage: 'error',
+        percent: 0,
+        message: 'Failed to scan videos from Telegram channel.',
+        profile,
+        mtprotoConfigured: true,
+        error: msg || 'An unexpected error occurred while reading videos from Telegram.',
+      });
+    }
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
+});
+
 // Story thumbnail preview endpoint
 app.get('/api/media/thumb/:token', async (req, res) => {
   if (!mediaRateLimit(getClientKey(req))) {
@@ -508,7 +894,9 @@ app.post('/api/zip/create', (req, res) => {
   const rawTokens: unknown[] = Array.isArray(body.tokens) ? body.tokens : [];
   const rawLabel = typeof body.label === 'string' ? body.label.trim().toLowerCase() : 'stories';
   const archiveLabel =
-    rawLabel === 'videos' || rawLabel === 'photos' ? rawLabel : 'stories';
+    rawLabel === 'videos' || rawLabel === 'photos' || rawLabel === 'channel_videos'
+      ? rawLabel
+      : 'stories';
 
   const validTokens = rawTokens
     .filter((t): t is string => typeof t === 'string' && /^[a-f0-9]{32}$/.test(t))
@@ -673,7 +1061,11 @@ app.get('/api/zip/download/:jobId', async (req, res) => {
   let nextIndex = 0;
   let completedFiles = 0;
   let bytesPacked = 0;
-  const ZIP_CONCURRENCY = 4;
+  const envConcurrency = Number.parseInt(process.env.ZIP_CONCURRENCY || '', 10);
+  const defaultConcurrency = process.env.NODE_ENV === 'production' ? 2 : 4;
+  const ZIP_CONCURRENCY = Number.isFinite(envConcurrency)
+    ? Math.max(1, Math.min(6, envConcurrency))
+    : defaultConcurrency;
 
   const runWorker = async () => {
     while (!aborted) {
@@ -751,9 +1143,16 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    const cwdDist = path.resolve(process.cwd(), 'dist');
+    const distDir = fs.existsSync(path.resolve(cwdDist, 'index.html'))
+      ? cwdDist
+      : path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir, { maxAge: '1d', index: false }));
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API route not found' });
+        return;
+      }
       const indexFile = path.resolve(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
         res.sendFile(indexFile);
@@ -764,9 +1163,21 @@ async function startServer() {
   }
 
   const port = Number.parseInt(process.env.PORT || '3000', 10);
-  app.listen(port, '0.0.0.0', () => {
+  const server = app.listen(port, '0.0.0.0', () => {
     console.log(`StoryVault server listening on http://localhost:${port}`);
   });
+
+  const shutdown = () => {
+    server.close(() => {
+      void disconnectTelegramClient().finally(() => {
+        process.exit(0);
+      });
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

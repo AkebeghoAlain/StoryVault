@@ -46,7 +46,15 @@ export interface ScanProgressEvent {
   stories?: StoryItem[];
   mtprotoConfigured?: boolean;
   notice?: {
-    code: 'MTPROTO_NOT_CONFIGURED' | 'MTPROTO_AUTH_ERROR' | 'PROFILE_NOT_FOUND' | 'NO_STORIES' | 'RATE_LIMITED' | 'DIRECT_STORY_ONLY';
+    code:
+      | 'MTPROTO_NOT_CONFIGURED'
+      | 'MTPROTO_AUTH_ERROR'
+      | 'PROFILE_NOT_FOUND'
+      | 'NO_STORIES'
+      | 'RATE_LIMITED'
+      | 'DIRECT_STORY_ONLY'
+      | 'INVITE_INVALID'
+      | 'INVITE_APPROVAL_REQUIRED';
     title: string;
     detail: string;
   };
@@ -75,4 +83,5 @@ export interface RecentScanEntry {
   accountType: AccountType;
   storyCount: number;
   scannedAt: string;
+  profileUrl?: string;
 }
